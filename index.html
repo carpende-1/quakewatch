@@ -1,0 +1,329 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="QuakeWatch">
+<meta name="theme-color" content="#0b0e10">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" href="icon-180.png">
+<link rel="manifest" href="manifest.json">
+<title>QuakeWatch · Fremont</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@400;500;700;800&family=Archivo+Narrow:wght@500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE  calm night-watch instrument; quiet until something happens
+   IDEA   a seismograph drum beside a station map
+   PICTURE live map w/ home, rings, fault traces + a 7-day seismogram strip
+   COLOUR basalt black, chalk white, seismic red-orange accent, amber for "today"
+   LAYOUT map 62% left, readout column right; stacks on portrait/phone */
+:root{--bg:#0b0e10;--panel:#12171a;--line:#222a2f;--ink:#eef2f3;--dim:#8a979e;--hot:#ff5a36;--amber:#f2b33d;--cool:#6fb3c9;--old:#55626a}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%;margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 Archivo,system-ui,sans-serif;overflow:hidden;-webkit-tap-highlight-color:transparent}
+.app{display:grid;grid-template-columns:minmax(0,62fr) minmax(0,38fr);height:100vh;height:100dvh;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
+#map{height:100%;background:#0b0e10}
+.side{display:flex;flex-direction:column;border-left:1px solid var(--line);background:var(--panel);overflow:hidden}
+.top{display:flex;align-items:center;gap:10px;padding:14px 18px;border-bottom:1px solid var(--line)}
+.top h1{font:800 20px/1 Archivo;margin:0;flex:1;letter-spacing:-.01em}
+.live{display:flex;align-items:center;gap:7px;font:600 14px Archivo Narrow;color:var(--dim);white-space:nowrap}
+.dot{width:9px;height:9px;border-radius:50%;background:#3ccf7a;box-shadow:0 0 0 0 #3ccf7a88;animation:beat 2s infinite}
+.live.stale .dot{background:var(--amber);animation:none}.live.down .dot{background:var(--hot);animation:none}
+@keyframes beat{0%{box-shadow:0 0 0 0 #3ccf7a88}70%{box-shadow:0 0 0 10px #3ccf7a00}100%{box-shadow:0 0 0 0 #3ccf7a00}}
+.btn{min-width:44px;height:44px;border-radius:10px;border:1px solid var(--line);background:#182025;color:var(--ink);font:600 14px Archivo;padding:0 12px;cursor:pointer}
+.btn:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--cool);outline-offset:2px}
+.btn.on{border-color:#3ccf7a;color:#3ccf7a}
+.scrollarea{flex:1;overflow-y:auto;-webkit-overflow-scrolling:touch}
+.hero{padding:18px 18px 14px;border-bottom:1px solid var(--line)}
+.hero .lab{color:var(--dim);font-size:14px}
+.hero .big{display:flex;align-items:baseline;gap:14px;margin-top:4px}
+.hero .mag{font:800 clamp(52px,7vw,84px)/1 Archivo;letter-spacing:-.03em}
+.hero .where{font:500 17px/1.3 Archivo}
+.hero .when{color:var(--dim);font-size:15px;margin-top:2px}
+.tiles{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));border-bottom:1px solid var(--line)}
+.tile{padding:12px 14px;border-right:1px solid var(--line)}.tile:last-child{border-right:0}
+.tile b{display:block;font:700 26px/1.1 Archivo;white-space:nowrap}.tile span{color:var(--dim);font-size:13px}
+.strip{padding:14px 18px 6px;border-bottom:1px solid var(--line)}
+.strip .lab{display:flex;justify-content:space-between;color:var(--dim);font-size:13px}
+.fig{position:relative;height:120px;margin-top:6px}.fig svg{position:absolute;inset:0;width:100%;height:100%}
+.list{list-style:none;margin:0;padding:0}
+.ev{display:grid;grid-template-columns:56px minmax(0,1fr) auto;gap:12px;align-items:center;padding:11px 18px;border-bottom:1px solid var(--line);cursor:pointer}
+.ev:active{background:#182025}
+.ev .m{font:700 22px Archivo;text-align:center;border-radius:8px;padding:4px 0;background:#1b2328}
+.ev .p{font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.ev .s{color:var(--dim);font-size:13px}
+.ev .t{color:var(--dim);font:600 14px Archivo Narrow;white-space:nowrap;text-align:right}
+.ev.fresh .m{background:var(--hot);color:#140805}.ev.today .m{background:#3a2d10;color:var(--amber)}
+.empty{padding:28px 18px;color:var(--dim)}
+.foot{padding:12px 18px 18px;color:var(--dim);font-size:13px}.foot a{color:var(--cool)}
+.banner{position:fixed;left:50%;top:calc(14px + env(safe-area-inset-top));transform:translate(-50%,-160%);z-index:1000;background:var(--hot);color:#160704;border-radius:14px;padding:14px 22px;font:800 22px Archivo;box-shadow:0 12px 40px #0009;transition:transform .4s;white-space:nowrap;max-width:94vw;overflow:hidden;text-overflow:ellipsis}
+.banner.show{transform:translate(-50%,0)}
+.gate{position:fixed;inset:0;z-index:2000;background:#0b0e10ee;display:flex;align-items:center;justify-content:center;flex-direction:column;gap:18px;text-align:center;padding:24px}
+.gate h2{font:800 40px/1.05 Archivo;margin:0;letter-spacing:-.02em}.gate p{color:var(--dim);max-width:30em;margin:0}
+.gate .btn{height:56px;font-size:18px;padding:0 28px;background:var(--hot);color:#160704;border:0}
+.hidden{display:none!important}
+.sheet{position:fixed;inset:0;z-index:1500;background:#000a;display:flex;align-items:center;justify-content:center;padding:16px}
+.sheet form{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:20px;width:min(420px,100%);display:grid;gap:12px}
+.sheet h3{margin:0;font:700 20px Archivo}
+.sheet label{display:grid;grid-template-columns:1fr 130px;align-items:center;gap:10px;font-size:15px}
+.sheet input,.sheet select{height:44px;font:16px Archivo;background:#0b0e10;color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:0 10px;width:100%}
+.sheet .row{display:flex;gap:10px;justify-content:flex-end}
+.leaflet-container{font:14px Archivo}.leaflet-popup-content-wrapper,.leaflet-popup-tip{background:#12171a;color:var(--ink)}
+.leaflet-popup-content a{color:var(--cool)}
+.leaflet-control-layers{background:#12171ae6!important;color:var(--ink)!important;border:1px solid var(--line)!important;border-radius:10px!important;font-size:15px}
+.leaflet-control-layers label{padding:6px 4px;min-height:32px;display:flex;align-items:center}
+.leaflet-control-layers input{width:18px;height:18px;margin-right:8px}
+.home{width:18px;height:18px;border-radius:50%;background:#fff;border:4px solid var(--cool);box-shadow:0 0 0 6px #6fb3c933}
+.pulse{border-radius:50%;background:var(--hot);position:relative}
+.pulse::after{content:"";position:absolute;inset:0;border-radius:50%;border:3px solid var(--hot);animation:ring 1.6s ease-out infinite}
+@keyframes ring{from{transform:scale(1);opacity:1}to{transform:scale(3.2);opacity:0}}
+.flabel{color:#c98b7d;font:600 12px Archivo Narrow;white-space:nowrap;text-shadow:0 0 4px #000}
+.legend{background:#12171ae6;border:1px solid var(--line);border-radius:10px;padding:8px 10px;color:var(--dim);font-size:12px;line-height:1.7}
+.legend i{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:6px;vertical-align:-1px}
+@media (orientation:portrait),(max-width:760px){
+ .app{grid-template-columns:1fr;grid-template-rows:46% 54%}
+ .side{border-left:0;border-top:1px solid var(--line)}
+}
+@media(max-width:520px){.tiles{grid-template-columns:repeat(2,minmax(0,1fr))}.tile:nth-child(2){border-right:0}.tile:nth-child(-n+2){border-bottom:1px solid var(--line)}}
+@media(prefers-reduced-motion:reduce){.dot,.pulse::after{animation:none}.banner{transition:none}}
+</style>
+</head>
+<body>
+<div class="app">
+  <div id="map"></div>
+  <aside class="side">
+    <div class="top">
+      <h1>QuakeWatch</h1>
+      <div class="live" id="live"><span class="dot"></span><span id="liveTxt">Connecting…</span></div>
+      <button class="btn" id="wakeBtn" title="Keep screen on">Screen</button>
+      <button class="btn" id="setBtn" title="Settings" aria-label="Settings">⚙</button>
+    </div>
+    <div class="scrollarea">
+      <section class="hero" id="hero"><div class="lab">Latest near home</div><div class="where">Loading USGS data…</div></section>
+      <section class="tiles">
+        <div class="tile"><b id="t24">–</b><span>last 24 h</span></div>
+        <div class="tile"><b id="t7">–</b><span>last 7 days</span></div>
+        <div class="tile"><b id="tBig">–</b><span>largest, 30 d</span></div>
+        <div class="tile"><b id="tFault">–</b><span>to Hayward Fault</span></div>
+      </section>
+      <section class="strip">
+        <div class="lab"><span>Seismogram, last 7 days (stem height = magnitude)</span><span id="stripMax"></span></div>
+        <div class="fig"><svg id="strip" aria-label="Quakes over the last 7 days"></svg></div>
+      </section>
+      <ul class="list" id="list"></ul>
+      <div class="foot">Data: <a href="https://earthquake.usgs.gov/earthquakes/map/">USGS Earthquake Hazards Program</a>. New quakes appear within a few minutes; first magnitudes are automatic and may be revised. Fault lines are approximate. For warning before shaking, use the MyShake app.</div>
+    </div>
+  </aside>
+</div>
+<div class="banner" id="banner"></div>
+<div class="gate" id="gate">
+  <h2>Earthquakes near home</h2>
+  <p>Tap to go live. This turns on the alert chime and asks the iPad to keep the screen on while QuakeWatch is open.</p>
+  <button class="btn" id="goBtn">Go live</button>
+</div>
+<div class="sheet hidden" id="sheet">
+  <form id="setForm">
+    <h3>Settings</h3>
+    <p id="setNote" style="margin:0;color:var(--dim);font-size:14px">Your home location is saved only on this iPad. It's never part of the web page, so visitors to the link can't see it.</p>
+    <button type="button" class="btn" id="geoBtn">Use this iPad's location</button>
+    <label>Home latitude <input id="sLat" type="number" step="0.0001" inputmode="decimal"></label>
+    <label>Home longitude <input id="sLon" type="number" step="0.0001" inputmode="decimal"></label>
+    <label>Radius (km) <input id="sRad" type="number" min="10" max="500" step="10"></label>
+    <label>Show magnitude ≥ <input id="sMin" type="number" min="0" max="6" step="0.5"></label>
+    <label>Alert at magnitude ≥ <input id="sAlert" type="number" min="0" max="8" step="0.5"></label>
+    <label>Alert sound <select id="sSound"><option value="1">On</option><option value="0">Off</option></select></label>
+    <div class="row"><button type="button" class="btn" id="cancelSet">Cancel</button><button class="btn on" type="submit">Save</button></div>
+  </form>
+</div>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+{
+// Generic default (Fremont city centre). Your real home location is set in ⚙ and stays in this device's storage only.
+const DEF={lat:37.5483,lon:-121.9886,radius:150,minMag:1,alertMag:2.5,sound:1};
+let S=Object.assign({},DEF),hasHome=false;
+try{const saved=JSON.parse(localStorage.getItem('qw-settings')||'null');if(saved){Object.assign(S,saved);hasHome=true}}catch(e){}
+const $=id=>document.getElementById(id);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const FEED='https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/';
+const FDSN='https://earthquake.usgs.gov/fdsnws/event/1/query';
+const H=3600e3,D=24*H;
+
+// Approximate fault traces (lat,lon) — for orientation only
+const FAULTS={
+ 'Hayward Fault':[[37.995,-122.355],[37.93,-122.30],[37.875,-122.245],[37.83,-122.215],[37.785,-122.18],[37.735,-122.14],[37.69,-122.10],[37.65,-122.06],[37.60,-122.01],[37.565,-121.978],[37.548,-121.963],[37.52,-121.935],[37.49,-121.912],[37.45,-121.875]],
+ 'Calaveras Fault':[[37.82,-121.97],[37.76,-121.95],[37.70,-121.925],[37.64,-121.905],[37.585,-121.88],[37.53,-121.85],[37.47,-121.81],[37.40,-121.76],[37.32,-121.69],[37.20,-121.58],[37.05,-121.48],[36.90,-121.40]],
+ 'San Andreas Fault':[[37.90,-122.69],[37.79,-122.53],[37.70,-122.50],[37.62,-122.46],[37.52,-122.37],[37.43,-122.27],[37.34,-122.17],[37.24,-122.04],[37.13,-121.90],[37.00,-121.74],[36.90,-121.60],[36.84,-121.53]]
+};
+
+// ---------- geometry ----------
+const R=6371,rad=d=>d*Math.PI/180;
+function dist(a,b,c,d){const x=Math.sin(rad(c-a)/2)**2+Math.cos(rad(a))*Math.cos(rad(c))*Math.sin(rad(d-b)/2)**2;return 2*R*Math.asin(Math.sqrt(x))}
+function bearing(a,b,c,d){const y=Math.sin(rad(d-b))*Math.cos(rad(c)),x=Math.cos(rad(a))*Math.sin(rad(c))-Math.sin(rad(a))*Math.cos(rad(c))*Math.cos(rad(d-b));const deg=(Math.atan2(y,x)*180/Math.PI+360)%360;return['N','NE','E','SE','S','SW','W','NW'][Math.round(deg/45)%8]}
+function distToLine(lat,lon,pts){const k=Math.cos(rad(lat))*111.32,m=110.57;let best=1e9;
+ for(let i=0;i<pts.length-1;i++){const ax=(pts[i][1]-lon)*k,ay=(pts[i][0]-lat)*m,bx=(pts[i+1][1]-lon)*k,by=(pts[i+1][0]-lat)*m;
+  const dx=bx-ax,dy=by-ay,t=Math.max(0,Math.min(1,-(ax*dx+ay*dy)/(dx*dx+dy*dy||1)));best=Math.min(best,Math.hypot(ax+t*dx,ay+t*dy))}return best}
+const fmtMag=m=>m==null?'–':m.toFixed(1);
+function ago(t){const s=Math.max(0,(Date.now()-t)/1000);if(s<60)return'just now';if(s<3600)return Math.floor(s/60)+' min ago';if(s<86400)return Math.floor(s/3600)+' h ago';return Math.floor(s/86400)+' d ago'}
+const clock=t=>new Date(t).toLocaleString([], {weekday:'short',hour:'numeric',minute:'2-digit'});
+
+// ---------- map ----------
+const map=L.map('map',{zoomControl:false,attributionControl:true}).setView([S.lat,S.lon],9);
+const satImg=L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',{maxZoom:19,attribution:'Imagery © Esri, Maxar, Earthstar Geographics · USGS'});
+const satLabels=L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_only_labels/{z}/{x}/{y}{r}.png',{maxZoom:19,subdomains:'abcd',attribution:'© OpenStreetMap © CARTO'});
+const satellite=L.layerGroup([satImg,satLabels]);
+const dark=L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png',{maxZoom:19,subdomains:'abcd',attribution:'© OpenStreetMap © CARTO · USGS'});
+let baseName='Satellite';try{baseName=localStorage.getItem('qw-base')||'Satellite'}catch(e){}
+(baseName==='Dark map'?dark:satellite).addTo(map);
+L.control.layers({'Satellite':satellite,'Dark map':dark},null,{position:'topright',collapsed:false}).addTo(map);
+map.on('baselayerchange',e=>{try{localStorage.setItem('qw-base',e.name)}catch(x){}});
+L.control.zoom({position:'bottomleft'}).addTo(map);
+const faultLayer=L.layerGroup().addTo(map),ringLayer=L.layerGroup().addTo(map),quakeLayer=L.layerGroup().addTo(map);
+for(const [name,pts] of Object.entries(FAULTS)){
+ L.polyline(pts,{color:'#000',weight:5,opacity:.35}).addTo(faultLayer);
+ L.polyline(pts,{color:'#ff7a5c',weight:2.5,opacity:.9,dashArray:'6 5'}).addTo(faultLayer);
+ const mid=pts[Math.floor(pts.length/2)];
+ L.marker(mid,{interactive:false,icon:L.divIcon({className:'flabel',html:esc(name)+' (approx.)',iconSize:null})}).addTo(faultLayer);
+}
+let homeMarker;
+function drawHome(){ringLayer.clearLayers();
+ for(const km of [10,50,100]){L.circle([S.lat,S.lon],{radius:km*1000,color:'#6fb3c9',weight:1,opacity:.45,fill:false,dashArray:km===10?null:'2 6'}).addTo(ringLayer);
+  L.marker([S.lat+km/111,S.lon],{interactive:false,icon:L.divIcon({className:'flabel',html:'<span style="color:#6fb3c9">'+km+' km</span>',iconSize:null})}).addTo(ringLayer)}
+ homeMarker=L.marker([S.lat,S.lon],{icon:L.divIcon({className:'',html:'<div class="home"></div>',iconSize:[18,18],iconAnchor:[9,9]}),zIndexOffset:1000}).bindPopup('Home').addTo(ringLayer);
+}
+const legend=L.control({position:'topleft'});
+legend.onAdd=()=>{const d=L.DomUtil.create('div','legend');d.innerHTML='<i style="background:#ff5a36"></i>last hour<br><i style="background:#f2b33d"></i>last 24 h<br><i style="background:#6fb3c9"></i>last 7 days<br><i style="background:#55626a"></i>older<br>size = magnitude';return d};
+legend.addTo(map);
+
+// ---------- state ----------
+const store=new Map();let seenIds=new Set(),booted=false,lastOK=0,audioCtx=null,markers=new Map();
+function ageColor(t){const a=Date.now()-t;return a<H?'#ff5a36':a<D?'#f2b33d':a<7*D?'#6fb3c9':'#55626a'}
+function ingest(features){const fresh=[];
+ for(const f of features){if(!f||!f.geometry||f.properties.type!=='earthquake')continue;
+  const [lon,lat,depth]=f.geometry.coordinates,p=f.properties;
+  const km=dist(S.lat,S.lon,lat,lon);if(km>S.radius)continue;
+  const ev={id:f.id,lat,lon,depth,mag:p.mag,place:p.place,time:p.time,updated:p.updated,url:p.url,status:p.status,felt:p.felt,km,dir:bearing(S.lat,S.lon,lat,lon)};
+  const old=store.get(f.id);if(old&&old.updated>=ev.updated)continue;
+  store.set(f.id,ev);
+  if(booted&&!seenIds.has(f.id)&&Date.now()-ev.time<2*H)fresh.push(ev);
+  seenIds.add(f.id);
+ }
+ for(const [id,e] of store)if(Date.now()-e.time>31*D)store.delete(id);
+ return fresh;
+}
+function visible(){return [...store.values()].filter(e=>(e.mag??0)>=S.minMag).sort((a,b)=>b.time-a.time)}
+
+// ---------- fetching ----------
+async function getJSON(url){const r=await fetch(url,{cache:'no-store'});if(!r.ok)throw new Error(r.status);return r.json()}
+async function pullHistory(){
+ const start=new Date(Date.now()-30*D).toISOString().slice(0,19);
+ const u=`${FDSN}?format=geojson&latitude=${S.lat}&longitude=${S.lon}&maxradiuskm=${S.radius}&starttime=${start}&minmagnitude=${Math.max(0,S.minMag)}&orderby=time&limit=3000`;
+ const j=await getJSON(u);ingest(j.features);
+}
+async function pullFast(feed){const j=await getJSON(FEED+feed+'.geojson');const fresh=ingest(j.features);lastOK=Date.now();return fresh}
+async function tick(){
+ if(document.hidden)return;
+ const gap=Date.now()-lastOK;
+ try{const fresh=await pullFast(lastOK&&gap<50*60e3?'all_hour':'all_day');render();for(const e of fresh)announce(e)}catch(e){render()}
+}
+async function boot(){
+ try{await pullHistory()}catch(e){}
+ try{await pullFast('all_day')}catch(e){}
+ booted=true;render();
+}
+
+// ---------- alerts ----------
+function chime(big){if(!S.sound||!audioCtx)return;const t=audioCtx.currentTime;
+ [0,.22,.44].slice(0,big?3:2).forEach((d,i)=>{const o=audioCtx.createOscillator(),g=audioCtx.createGain();o.type='sine';o.frequency.value=[660,880,1100][i];
+  g.gain.setValueAtTime(0,t+d);g.gain.linearRampToValueAtTime(.35,t+d+.02);g.gain.exponentialRampToValueAtTime(.001,t+d+.9);o.connect(g).connect(audioCtx.destination);o.start(t+d);o.stop(t+d+1)})}
+let bannerTimer;
+function announce(e){if((e.mag??0)<S.alertMag)return;
+ const b=$('banner');b.textContent=`M${fmtMag(e.mag)} · ${e.km.toFixed(0)} km ${e.dir} · ${e.place||''}`;b.classList.add('show');
+ clearTimeout(bannerTimer);bannerTimer=setTimeout(()=>b.classList.remove('show'),90e3);
+ chime(e.mag>=4);document.title=`M${fmtMag(e.mag)} near home · QuakeWatch`;
+ map.flyTo([e.lat,e.lon],Math.max(map.getZoom(),9),{duration:1.2});
+}
+$('banner').onclick=()=>$('banner').classList.remove('show');
+
+// ---------- render ----------
+function render(){
+ const ev=visible(),now=Date.now();
+ quakeLayer.clearLayers();markers.clear();
+ for(const e of [...ev].reverse()){
+  const r=Math.max(4,3+(e.mag??0)*3.2),c=ageColor(e.time);
+  const pop=`<b>M${fmtMag(e.mag)}</b> · ${esc(e.place)}<br>${esc(clock(e.time))} (${esc(ago(e.time))})<br>${e.km.toFixed(1)} km ${e.dir} of home · depth ${e.depth.toFixed(1)} km<br>${e.status==='reviewed'?'Reviewed':'Automatic (may change)'}${e.felt?` · felt by ${e.felt}`:''}<br><a href="${esc(e.url)}" target="_blank" rel="noopener">USGS details / Did You Feel It?</a>`;
+  let m;
+  if(now-e.time<H){const s=Math.round(r*2);m=L.marker([e.lat,e.lon],{icon:L.divIcon({className:'',html:`<div class="pulse" style="width:${s}px;height:${s}px"></div>`,iconSize:[s,s],iconAnchor:[s/2,s/2]}),zIndexOffset:500})}
+  else m=L.circleMarker([e.lat,e.lon],{radius:r,color:c,weight:1.5,fillColor:c,fillOpacity:.45});
+  m.bindPopup(pop).addTo(quakeLayer);markers.set(e.id,m);
+ }
+ // hero
+ const latest=ev[0];
+ $('hero').innerHTML=latest?`<div class="lab">Latest near home</div><div class="big"><div class="mag" style="color:${ageColor(latest.time)}">${fmtMag(latest.mag)}</div><div><div class="where">${latest.km.toFixed(1)} km ${latest.dir} · ${esc(latest.place)}</div><div class="when" data-t="${latest.time}">${esc(ago(latest.time))} · ${esc(clock(latest.time))} · depth ${latest.depth.toFixed(0)} km</div></div></div>`
+  :`<div class="lab">Latest near home</div><div class="where">${booted?'No quakes in range yet. Quiet is good.':'Loading USGS data…'}</div>`;
+ // tiles
+ const in24=ev.filter(e=>now-e.time<D),in7=ev.filter(e=>now-e.time<7*D);
+ $('t24').textContent=in24.length;$('t7').textContent=in7.length;
+ const big=ev.reduce((a,e)=>(e.mag??-9)>(a?.mag??-9)?e:a,null);$('tBig').textContent=big?'M'+fmtMag(big.mag):'–';
+ $('tFault').textContent='≈'+distToLine(S.lat,S.lon,FAULTS['Hayward Fault']).toFixed(1)+' km';
+ // list
+ const top=ev.slice(0,60);
+ $('list').innerHTML=top.length?top.map(e=>{const cls=now-e.time<H?'fresh':now-e.time<D?'today':'';
+  return `<li class="ev ${cls}" data-id="${esc(e.id)}"><div class="m">${fmtMag(e.mag)}</div><div><div class="p">${esc(e.place)}</div><div class="s">${e.km.toFixed(1)} km ${e.dir} · ${e.depth.toFixed(0)} km deep${e.status==='reviewed'?'':' · auto'}</div></div><div class="t" data-t="${e.time}">${esc(ago(e.time))}</div></li>`}).join('')
+  :`<li class="empty">${booted?'Nothing in range at this magnitude.':'Loading…'}</li>`;
+ drawStrip();status();
+}
+$('list').addEventListener('click',ev=>{const li=ev.target.closest('.ev');if(!li)return;const e=store.get(li.dataset.id),m=markers.get(li.dataset.id);if(!e)return;map.flyTo([e.lat,e.lon],11,{duration:1});if(m)setTimeout(()=>m.openPopup(),1050)});
+
+const strip=$('strip');
+function drawStrip(){const W=strip.clientWidth,Hh=strip.clientHeight;if(!W)return;
+ const now=Date.now(),t0=now-7*D,ev=visible().filter(e=>e.time>=t0);
+ const maxM=Math.max(3,...ev.map(e=>e.mag??0)),y=m=>Hh-14-(Math.max(0,m)/maxM)*(Hh-24),x=t=>((t-t0)/(7*D))*(W-4)+2;
+ let s='';
+ for(let m=1;m<=Math.floor(maxM);m++)s+=`<line x1="0" x2="${W}" y1="${y(m)}" y2="${y(m)}" stroke="#222a2f"/>${W>380?`<text x="${W-2}" y="${y(m)-3}" fill="#55626a" font-size="11" text-anchor="end">M${m}</text>`:''}`;
+ for(let d=0;d<=7;d++){const xx=x(t0+d*D);s+=`<line x1="${xx}" x2="${xx}" y1="0" y2="${Hh-14}" stroke="#1a2125"/>`}
+ s+=`<line x1="0" x2="${W}" y1="${y(S.alertMag)}" y2="${y(S.alertMag)}" stroke="#ff5a36" stroke-dasharray="3 4" opacity=".6"/>`;
+ for(const e of ev){const c=ageColor(e.time),xx=x(e.time),yy=y(e.mag??0);s+=`<line x1="${xx}" x2="${xx}" y1="${Hh-14}" y2="${yy}" stroke="${c}" stroke-width="1.5"/><circle cx="${xx}" cy="${yy}" r="${2+(e.mag??0)*.6}" fill="${c}"/>`}
+ s+=`<text x="2" y="${Hh-2}" fill="#8a979e" font-size="11">7 days ago</text><text x="${W-2}" y="${Hh-2}" fill="#8a979e" font-size="11" text-anchor="end">now</text>`;
+ strip.innerHTML=s;$('stripMax').textContent=`alert line M${S.alertMag}`;
+}
+const stripObs=new ResizeObserver(drawStrip);stripObs.observe(strip);
+
+function status(){const el=$('live'),age=Date.now()-lastOK;
+ el.classList.toggle('stale',lastOK&&age>3*60e3&&age<10*60e3);el.classList.toggle('down',!lastOK&&booted||age>=10*60e3&&lastOK>0);
+ $('liveTxt').textContent=!lastOK?(booted?'No connection':'Connecting…'):age<60e3?`Live · ${Math.round(age/1000)}s`:`Updated ${ago(lastOK)}`;
+}
+setInterval(()=>{status();document.querySelectorAll('[data-t]').forEach(n=>{const t=+n.dataset.t;n.firstChild&&(n.firstChild.nodeValue=n.classList.contains('when')?n.firstChild.nodeValue.replace(/^[^·]+/,ago(t)+' '):ago(t))})},1000);
+
+// ---------- wake lock ----------
+let wake=null,wantWake=false;
+async function lockOn(){try{if('wakeLock' in navigator){wake=await navigator.wakeLock.request('screen');wake.addEventListener('release',()=>{wake=null;$('wakeBtn').classList.remove('on')});$('wakeBtn').classList.add('on');$('wakeBtn').textContent='Screen on'}else{$('wakeBtn').textContent='Use Auto-Lock'}}catch(e){$('wakeBtn').textContent='Tap again'}}
+$('wakeBtn').onclick=()=>{if(wake){wantWake=false;wake.release();$('wakeBtn').textContent='Screen'}else{wantWake=true;lockOn()}};
+document.addEventListener('visibilitychange',()=>{if(!document.hidden){if(wantWake&&!wake)lockOn();tick()}});
+
+// ---------- gate ----------
+$('goBtn').onclick=()=>{try{audioCtx=new (window.AudioContext||window.webkitAudioContext)();const b=audioCtx.createBuffer(1,1,22050),s=audioCtx.createBufferSource();s.buffer=b;s.connect(audioCtx.destination);s.start(0)}catch(e){}
+ wantWake=true;lockOn();$('gate').classList.add('hidden');setTimeout(()=>map.invalidateSize(),50);if(!hasHome)openSet()};
+
+// ---------- settings ----------
+function openSet(){$('sLat').value=S.lat;$('sLon').value=S.lon;$('sRad').value=S.radius;$('sMin').value=S.minMag;$('sAlert').value=S.alertMag;$('sSound').value=String(S.sound);$('sheet').classList.remove('hidden')}
+$('geoBtn').onclick=()=>{const b=$('geoBtn');if(!navigator.geolocation){b.textContent='Location not available';return}
+ b.textContent='Finding location…';
+ navigator.geolocation.getCurrentPosition(p=>{$('sLat').value=p.coords.latitude.toFixed(4);$('sLon').value=p.coords.longitude.toFixed(4);b.textContent='Got it. Tap Save'},
+  ()=>{b.textContent='Location denied. Type it in'},{enableHighAccuracy:true,timeout:15000})};
+$('setBtn').onclick=openSet;$('cancelSet').onclick=()=>$('sheet').classList.add('hidden');
+$('setForm').addEventListener('submit',async ev=>{ev.preventDefault();
+ const n=(id,d)=>{const v=parseFloat($(id).value);return isFinite(v)?v:d};
+ S={lat:n('sLat',DEF.lat),lon:n('sLon',DEF.lon),radius:Math.min(500,Math.max(10,n('sRad',DEF.radius))),minMag:n('sMin',DEF.minMag),alertMag:n('sAlert',DEF.alertMag),sound:+$('sSound').value};
+ try{localStorage.setItem('qw-settings',JSON.stringify(S));hasHome=true}catch(e){}
+ $('sheet').classList.add('hidden');store.clear();drawHome();map.setView([S.lat,S.lon],9);booted=false;render();await boot();
+});
+
+drawHome();render();boot();
+setInterval(tick,30e3);
+setInterval(()=>{if(!document.hidden)pullHistory().then(render).catch(()=>{})},10*60e3);
+}
+</script>
+</body>
+</html>
