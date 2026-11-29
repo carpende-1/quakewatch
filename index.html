@@ -158,6 +158,7 @@ html,body{height:100%;margin:0;background:var(--bg);color:var(--ink);font:16px/1
     <label>Smallest local quake shown <input id="sMin" type="number" min="0" max="6" step="0.5"></label>
     <label>Alert: nearby quakes ≥ M <input id="sAlert" type="number" min="0" max="8" step="0.5"></label>
     <label>Alert sound <select id="sSound"><option value="1">On</option><option value="0">Off</option></select></label>
+    <button type="button" class="btn" id="testBtn">Test alert</button>
     <p style="margin:0;color:var(--dim);font-size:13px">Alerts also fire for any quake, at any distance, estimated at "Weak" (intensity III) or stronger at home.</p>
     <div class="row"><button type="button" class="btn" id="cancelSet">Cancel</button><button class="btn on" type="submit">Save</button></div>
   </form>
@@ -399,7 +400,7 @@ $('dGo').onclick=()=>{const a=localDay($('dFrom').value),z=localDay($('dTo').val
 let wake=null,wantWake=false;
 async function lockOn(){try{if('wakeLock' in navigator){wake=await navigator.wakeLock.request('screen');wake.addEventListener('release',()=>{wake=null;$('wakeBtn').classList.remove('on');$('wakeBtn').textContent='Screen'});$('wakeBtn').classList.add('on');$('wakeBtn').textContent='Screen on'}else $('wakeBtn').textContent='Use Auto-Lock'}catch(e){$('wakeBtn').textContent='Tap again'}}
 $('wakeBtn').onclick=()=>{if(wake){wantWake=false;wake.release()}else{wantWake=true;lockOn()}};
-document.addEventListener('visibilitychange',()=>{if(!document.hidden){if(wantWake&&!wake)lockOn();tick()}});
+document.addEventListener('visibilitychange',()=>{if(!document.hidden){try{audioCtx&&audioCtx.resume&&audioCtx.resume()}catch(e){}if(wantWake&&!wake)lockOn();tick()}});
 $('goBtn').onclick=()=>{try{audioCtx=new (window.AudioContext||window.webkitAudioContext)();const b=audioCtx.createBuffer(1,1,22050),s=audioCtx.createBufferSource();s.buffer=b;s.connect(audioCtx.destination);s.start(0)}catch(e){}
  wantWake=true;lockOn();$('gate').classList.add('hidden');setTimeout(()=>map.invalidateSize(),50);if(!hasHome)openSet()};
 
@@ -407,7 +408,9 @@ $('goBtn').onclick=()=>{try{audioCtx=new (window.AudioContext||window.webkitAudi
 function openSet(){$('sLat').value=S.lat;$('sLon').value=S.lon;$('sNear').value=S.nearKm;$('sRad').value=S.radius;$('sMin').value=S.minMag;$('sAlert').value=S.alertMag;$('sSound').value=String(S.sound);$('geoBtn').textContent="Use this iPad's location";$('sheet').classList.remove('hidden')}
 $('geoBtn').onclick=()=>{const b=$('geoBtn');if(!navigator.geolocation){b.textContent='Location not available';return}b.textContent='Finding location…';
  navigator.geolocation.getCurrentPosition(p=>{$('sLat').value=p.coords.latitude.toFixed(4);$('sLon').value=p.coords.longitude.toFixed(4);b.textContent='Got it. Tap Save'},()=>{b.textContent='Location denied. Type it in'},{enableHighAccuracy:true,timeout:15000})};
-$('setBtn').onclick=openSet;$('cancelSet').onclick=()=>$('sheet').classList.add('hidden');
+$('setBtn').onclick=openSet;
+$('testBtn').onclick=()=>{try{if(!audioCtx)audioCtx=new (window.AudioContext||window.webkitAudioContext)();audioCtx.resume&&audioCtx.resume()}catch(e){}
+ const was=S.sound;S.sound=1;chime(3);S.sound=was;const b=$('banner');b.textContent='Test alert · this is what a felt quake looks like';b.style.background='var(--amber)';b.classList.add('show');clearTimeout(bannerTimer);bannerTimer=setTimeout(()=>b.classList.remove('show'),6000)};$('cancelSet').onclick=()=>$('sheet').classList.add('hidden');
 $('setForm').addEventListener('submit',ev=>{ev.preventDefault();const n=(id,d)=>{const v=parseFloat($(id).value);return isFinite(v)?v:d};
  S={lat:n('sLat',DEF.lat),lon:n('sLon',DEF.lon),nearKm:Math.min(200,Math.max(5,n('sNear',DEF.nearKm))),radius:Math.min(500,Math.max(10,n('sRad',DEF.radius))),minMag:Math.max(0,n('sMin',DEF.minMag)),alertMag:n('sAlert',DEF.alertMag),sound:+$('sSound').value};
  try{localStorage.setItem('qw-settings',JSON.stringify(S));hasHome=true}catch(e){}
