@@ -56,6 +56,8 @@ html,body{height:100%;margin:0;background:var(--bg);color:var(--ink);font:16px/1
 .ev .p{font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.ev .s{color:var(--dim);font-size:13px}
 .ev .t{color:var(--dim);font:600 14px Archivo Narrow;white-space:nowrap;text-align:right}
 .ev.fresh .m{background:var(--hot);color:#140805}.ev.today .m{background:#3a2d10;color:var(--amber)}
+.seg{display:flex;gap:8px;padding:12px 18px;border-bottom:1px solid var(--line)}.seg .btn{flex:1;height:40px;font-size:14px}
+.chip{display:inline-block;padding:3px 10px;border-radius:99px;font:600 13px Archivo;color:var(--c);border:1px solid var(--c);background:color-mix(in srgb,var(--c) 14%,transparent)}
 .empty{padding:28px 18px;color:var(--dim)}
 .foot{padding:12px 18px 18px;color:var(--dim);font-size:13px}.foot a{color:var(--cool)}
 .banner{position:fixed;left:50%;top:calc(14px + env(safe-area-inset-top));transform:translate(-50%,-160%);z-index:1000;background:var(--hot);color:#160704;border-radius:14px;padding:14px 22px;font:800 22px Archivo;box-shadow:0 12px 40px #0009;transition:transform .4s;white-space:nowrap;max-width:94vw;overflow:hidden;text-overflow:ellipsis}
@@ -103,15 +105,16 @@ html,body{height:100%;margin:0;background:var(--bg);color:var(--ink);font:16px/1
     <div class="scrollarea">
       <section class="hero" id="hero"><div class="lab">Latest near home</div><div class="where">Loading USGS data…</div></section>
       <section class="tiles">
-        <div class="tile"><b id="t24">–</b><span>last 24 h</span></div>
-        <div class="tile"><b id="t7">–</b><span>last 7 days</span></div>
-        <div class="tile"><b id="tBig">–</b><span>largest, 30 d</span></div>
+        <div class="tile"><b id="t24">–</b><span id="t24L">nearby, 7 d</span></div>
+        <div class="tile"><b id="t7">–</b><span>region, 24 h</span></div>
+        <div class="tile"><b id="tBig">–</b><span id="tBigL">largest, 30 d</span></div>
         <div class="tile"><b id="tFault">–</b><span>to Hayward Fault</span></div>
       </section>
       <section class="strip">
-        <div class="lab"><span>Seismogram, last 7 days (stem height = magnitude)</span><span id="stripMax"></span></div>
+        <div class="lab"><span>Last 7 days (height = magnitude)</span><span id="stripMax"></span></div>
         <div class="fig"><svg id="strip" aria-label="Quakes over the last 7 days"></svg></div>
       </section>
+      <div class="seg"><button class="btn on" id="modeNear">Nearby</button><button class="btn" id="modeAll">Whole region</button></div>
       <ul class="list" id="list"></ul>
       <div class="foot">Data: <a href="https://earthquake.usgs.gov/earthquakes/map/">USGS Earthquake Hazards Program</a>. New quakes appear within a few minutes; first magnitudes are automatic and may be revised. Fault lines are approximate. For warning before shaking, use the MyShake app.</div>
     </div>
@@ -130,7 +133,8 @@ html,body{height:100%;margin:0;background:var(--bg);color:var(--ink);font:16px/1
     <button type="button" class="btn" id="geoBtn">Use this iPad's location</button>
     <label>Home latitude <input id="sLat" type="number" step="0.0001" inputmode="decimal"></label>
     <label>Home longitude <input id="sLon" type="number" step="0.0001" inputmode="decimal"></label>
-    <label>Radius (km) <input id="sRad" type="number" min="10" max="500" step="10"></label>
+    <label>"Nearby" radius (km) <input id="sNear" type="number" min="5" max="200" step="5"></label>
+    <label>Map radius (km) <input id="sRad" type="number" min="10" max="500" step="10"></label>
     <label>Show magnitude ≥ <input id="sMin" type="number" min="0" max="6" step="0.5"></label>
     <label>Alert at magnitude ≥ <input id="sAlert" type="number" min="0" max="8" step="0.5"></label>
     <label>Alert sound <select id="sSound"><option value="1">On</option><option value="0">Off</option></select></label>
@@ -141,7 +145,7 @@ html,body{height:100%;margin:0;background:var(--bg);color:var(--ink);font:16px/1
 <script>
 {
 // Generic default (Fremont city centre). Your real home location is set in ⚙ and stays in this device's storage only.
-const DEF={lat:37.5483,lon:-121.9886,radius:150,minMag:1,alertMag:2.5,sound:1};
+const DEF={lat:37.5483,lon:-121.9886,radius:150,nearKm:50,minMag:1,alertMag:2.5,sound:1};
 let S=Object.assign({},DEF),hasHome=false;
 try{const saved=JSON.parse(localStorage.getItem('qw-settings')||'null');if(saved){Object.assign(S,saved);hasHome=true}}catch(e){}
 const $=id=>document.getElementById(id);
@@ -165,15 +169,25 @@ function distToLine(lat,lon,pts){const k=Math.cos(rad(lat))*111.32,m=110.57;let 
  for(let i=0;i<pts.length-1;i++){const ax=(pts[i][1]-lon)*k,ay=(pts[i][0]-lat)*m,bx=(pts[i+1][1]-lon)*k,by=(pts[i+1][0]-lat)*m;
   const dx=bx-ax,dy=by-ay,t=Math.max(0,Math.min(1,-(ax*dx+ay*dy)/(dx*dx+dy*dy||1)));best=Math.min(best,Math.hypot(ax+t*dx,ay+t*dy))}return best}
 const fmtMag=m=>m==null?'–':m.toFixed(1);
+// Estimated shaking at home: Atkinson & Wald (2007) California intensity model. A rough guide, not a measurement.
+function mmi(M,km){if(M==null)return 1;const Rr=Math.sqrt(km*km+14*14),B=Math.max(0,Math.log10(Rr/30)),d=M-6;
+ return Math.max(1,12.27+2.270*d+0.1304*d*d-1.30*Math.log10(Rr)-0.000707*Rr+1.95*B-0.577*M*Math.log10(Rr))}
+const FEEL=[[2,'Not felt','#55626a'],[3,'Barely felt','#6fb3c9'],[4,'Weak','#9fd3a8'],[5,'Light','#f2b33d'],[6,'Moderate','#ff8a3d'],[99,'Strong','#ff5a36']];
+const feel=v=>FEEL.find(f=>v<f[0]);
+const ROMAN=['I','I','II','III','IV','V','VI','VII','VIII','IX','X'];
 function ago(t){const s=Math.max(0,(Date.now()-t)/1000);if(s<60)return'just now';if(s<3600)return Math.floor(s/60)+' min ago';if(s<86400)return Math.floor(s/3600)+' h ago';return Math.floor(s/86400)+' d ago'}
 const clock=t=>new Date(t).toLocaleString([], {weekday:'short',hour:'numeric',minute:'2-digit'});
 
 // ---------- map ----------
-const map=L.map('map',{zoomControl:false,attributionControl:true}).setView([S.lat,S.lon],9);
+const map=L.map('map',{zoomControl:false,attributionControl:true}).setView([S.lat,S.lon],10);
 const satImg=L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',{maxZoom:19,attribution:'Imagery © Esri, Maxar, Earthstar Geographics · USGS'});
-const satLabels=L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_only_labels/{z}/{x}/{y}{r}.png',{maxZoom:19,subdomains:'abcd',attribution:'© OpenStreetMap © CARTO'});
-const satellite=L.layerGroup([satImg,satLabels]);
-const dark=L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png',{maxZoom:19,subdomains:'abcd',attribution:'© OpenStreetMap © CARTO · USGS'});
+const ESRI='https://server.arcgisonline.com/ArcGIS/rest/services/';
+const satRoads=L.tileLayer(ESRI+'Reference/World_Transportation/MapServer/tile/{z}/{y}/{x}',{maxZoom:19,opacity:.55});
+const satLabels=L.tileLayer(ESRI+'Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}',{maxZoom:19});
+const satellite=L.layerGroup([satImg,satRoads,satLabels]);
+const dark=L.layerGroup([
+ L.tileLayer(ESRI+'Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}',{maxZoom:16,attribution:'Basemap © Esri · USGS'}),
+ L.tileLayer(ESRI+'Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}',{maxZoom:16})]);
 let baseName='Satellite';try{baseName=localStorage.getItem('qw-base')||'Satellite'}catch(e){}
 (baseName==='Dark map'?dark:satellite).addTo(map);
 L.control.layers({'Satellite':satellite,'Dark map':dark},null,{position:'topright',collapsed:false}).addTo(map);
@@ -188,7 +202,7 @@ for(const [name,pts] of Object.entries(FAULTS)){
 }
 let homeMarker;
 function drawHome(){ringLayer.clearLayers();
- for(const km of [10,50,100]){L.circle([S.lat,S.lon],{radius:km*1000,color:'#6fb3c9',weight:1,opacity:.45,fill:false,dashArray:km===10?null:'2 6'}).addTo(ringLayer);
+ for(const km of [...new Set([10,S.nearKm,100])].sort((a,b)=>a-b)){const nr=km===S.nearKm;L.circle([S.lat,S.lon],{radius:km*1000,color:nr?'#8fd6ee':'#6fb3c9',weight:nr?2.5:1,opacity:nr?.9:.45,fill:nr,fillOpacity:.05,dashArray:nr?null:'2 6'}).addTo(ringLayer);
   L.marker([S.lat+km/111,S.lon],{interactive:false,icon:L.divIcon({className:'flabel',html:'<span style="color:#6fb3c9">'+km+' km</span>',iconSize:null})}).addTo(ringLayer)}
  homeMarker=L.marker([S.lat,S.lon],{icon:L.divIcon({className:'',html:'<div class="home"></div>',iconSize:[18,18],iconAnchor:[9,9]}),zIndexOffset:1000}).bindPopup('Home').addTo(ringLayer);
 }
@@ -203,7 +217,7 @@ function ingest(features){const fresh=[];
  for(const f of features){if(!f||!f.geometry||f.properties.type!=='earthquake')continue;
   const [lon,lat,depth]=f.geometry.coordinates,p=f.properties;
   const km=dist(S.lat,S.lon,lat,lon);if(km>S.radius)continue;
-  const ev={id:f.id,lat,lon,depth,mag:p.mag,place:p.place,time:p.time,updated:p.updated,url:p.url,status:p.status,felt:p.felt,km,dir:bearing(S.lat,S.lon,lat,lon)};
+  const ev={id:f.id,lat,lon,depth,mag:p.mag,place:p.place,time:p.time,updated:p.updated,url:p.url,status:p.status,felt:p.felt,km,dir:bearing(S.lat,S.lon,lat,lon),mmi:mmi(p.mag,km)};
   const old=store.get(f.id);if(old&&old.updated>=ev.updated)continue;
   store.set(f.id,ev);
   if(booted&&!seenIds.has(f.id)&&Date.now()-ev.time<2*H)fresh.push(ev);
@@ -238,8 +252,8 @@ function chime(big){if(!S.sound||!audioCtx)return;const t=audioCtx.currentTime;
  [0,.22,.44].slice(0,big?3:2).forEach((d,i)=>{const o=audioCtx.createOscillator(),g=audioCtx.createGain();o.type='sine';o.frequency.value=[660,880,1100][i];
   g.gain.setValueAtTime(0,t+d);g.gain.linearRampToValueAtTime(.35,t+d+.02);g.gain.exponentialRampToValueAtTime(.001,t+d+.9);o.connect(g).connect(audioCtx.destination);o.start(t+d);o.stop(t+d+1)})}
 let bannerTimer;
-function announce(e){if((e.mag??0)<S.alertMag)return;
- const b=$('banner');b.textContent=`M${fmtMag(e.mag)} · ${e.km.toFixed(0)} km ${e.dir} · ${e.place||''}`;b.classList.add('show');
+function announce(e){const near=e.km<=S.nearKm&&(e.mag??0)>=S.alertMag,feltHome=e.mmi>=2.5;if(!near&&!feltHome)return;
+ const b=$('banner');b.textContent=`M${fmtMag(e.mag)} · ${e.km.toFixed(0)} km ${e.dir} · ${feel(e.mmi)[1]} at home`;b.classList.add('show');
  clearTimeout(bannerTimer);bannerTimer=setTimeout(()=>b.classList.remove('show'),90e3);
  chime(e.mag>=4);document.title=`M${fmtMag(e.mag)} near home · QuakeWatch`;
  map.flyTo([e.lat,e.lon],Math.max(map.getZoom(),9),{duration:1.2});
@@ -247,33 +261,43 @@ function announce(e){if((e.mag??0)<S.alertMag)return;
 $('banner').onclick=()=>$('banner').classList.remove('show');
 
 // ---------- render ----------
+let listMode='near';
+const chip=e=>{const f=feel(e.mmi);return `<span class="chip" style="--c:${f[2]}">${f[1]}${e.mmi>=2?' · '+ROMAN[Math.min(10,Math.round(e.mmi))]:''}</span>`};
 function render(){
- const ev=visible(),now=Date.now();
+ const ev=visible(),now=Date.now(),near=ev.filter(e=>e.km<=S.nearKm);
  quakeLayer.clearLayers();markers.clear();
  for(const e of [...ev].reverse()){
-  const r=Math.max(4,3+(e.mag??0)*3.2),c=ageColor(e.time);
-  const pop=`<b>M${fmtMag(e.mag)}</b> · ${esc(e.place)}<br>${esc(clock(e.time))} (${esc(ago(e.time))})<br>${e.km.toFixed(1)} km ${e.dir} of home · depth ${e.depth.toFixed(1)} km<br>${e.status==='reviewed'?'Reviewed':'Automatic (may change)'}${e.felt?` · felt by ${e.felt}`:''}<br><a href="${esc(e.url)}" target="_blank" rel="noopener">USGS details / Did You Feel It?</a>`;
+  const isNear=e.km<=S.nearKm,r=Math.max(isNear?5:3,(isNear?3:1.5)+(e.mag??0)*(isNear?3.4:2.4)),c=ageColor(e.time);
+  const pop=`<b>M${fmtMag(e.mag)}</b> · ${esc(e.place)}<br>${esc(clock(e.time))} (${esc(ago(e.time))})<br>${e.km.toFixed(1)} km ${e.dir} of home · depth ${e.depth.toFixed(1)} km<br>Est. shaking at home: <b>${feel(e.mmi)[1]}</b>${e.mmi>=2?' (MMI '+ROMAN[Math.min(10,Math.round(e.mmi))]+')':''}<br>${e.status==='reviewed'?'Reviewed':'Automatic (may change)'}${e.felt?` · felt by ${e.felt} people`:''}<br><a href="${esc(e.url)}" target="_blank" rel="noopener">USGS details / Did You Feel It?</a>`;
   let m;
   if(now-e.time<H){const s=Math.round(r*2);m=L.marker([e.lat,e.lon],{icon:L.divIcon({className:'',html:`<div class="pulse" style="width:${s}px;height:${s}px"></div>`,iconSize:[s,s],iconAnchor:[s/2,s/2]}),zIndexOffset:500})}
-  else m=L.circleMarker([e.lat,e.lon],{radius:r,color:c,weight:1.5,fillColor:c,fillOpacity:.45});
+  else m=L.circleMarker([e.lat,e.lon],{radius:r,color:isNear?'#fff':c,weight:isNear?1.5:1,fillColor:c,fillOpacity:isNear?.75:.35,opacity:isNear?.9:.6});
   m.bindPopup(pop).addTo(quakeLayer);markers.set(e.id,m);
  }
- // hero
- const latest=ev[0];
- $('hero').innerHTML=latest?`<div class="lab">Latest near home</div><div class="big"><div class="mag" style="color:${ageColor(latest.time)}">${fmtMag(latest.mag)}</div><div><div class="where">${latest.km.toFixed(1)} km ${latest.dir} · ${esc(latest.place)}</div><div class="when" data-t="${latest.time}">${esc(ago(latest.time))} · ${esc(clock(latest.time))} · depth ${latest.depth.toFixed(0)} km</div></div></div>`
-  :`<div class="lab">Latest near home</div><div class="where">${booted?'No quakes in range yet. Quiet is good.':'Loading USGS data…'}</div>`;
+ // hero: the closest ring matters most
+ const latest=near[0],regional=ev[0];
+ if(latest){
+  $('hero').innerHTML=`<div class="lab">Latest within ${S.nearKm} km</div><div class="big"><div class="mag" style="color:${ageColor(latest.time)}">${fmtMag(latest.mag)}</div><div><div class="where">${latest.km.toFixed(1)} km ${latest.dir} · ${esc(latest.place)}</div><div class="when" data-t="${latest.time}">${esc(ago(latest.time))} · ${esc(clock(latest.time))} · depth ${latest.depth.toFixed(0)} km</div><div style="margin-top:6px">At home: ${chip(latest)}</div></div></div>`;
+ }else{
+  $('hero').innerHTML=`<div class="lab">Within ${S.nearKm} km of home</div><div class="big"><div class="mag" style="color:#3ccf7a;font-size:clamp(40px,5vw,60px)">Quiet</div><div><div class="where">${booted?`Nothing M${S.minMag}+ in the last 30 days`:'Loading USGS data…'}</div>${regional?`<div class="when" data-t="${regional.time}">${esc(ago(regional.time))} · latest in region: M${fmtMag(regional.mag)}, ${regional.km.toFixed(0)} km ${regional.dir}</div>`:''}</div></div>`;
+ }
  // tiles
- const in24=ev.filter(e=>now-e.time<D),in7=ev.filter(e=>now-e.time<7*D);
- $('t24').textContent=in24.length;$('t7').textContent=in7.length;
- const big=ev.reduce((a,e)=>(e.mag??-9)>(a?.mag??-9)?e:a,null);$('tBig').textContent=big?'M'+fmtMag(big.mag):'–';
+ const near7=near.filter(e=>now-e.time<7*D),reg24=ev.filter(e=>now-e.time<D);
+ $('t24').textContent=near7.length;$('t7').textContent=reg24.length;
+ const pool=near.length?near:ev,big=pool.reduce((a,e)=>(e.mag??-9)>(a?.mag??-9)?e:a,null);
+ $('tBig').textContent=big?'M'+fmtMag(big.mag):'–';$('tBigL').textContent=near.length?`largest ≤${S.nearKm} km, 30 d`:'largest in region, 30 d';
+ $("t24L").textContent=`≤${S.nearKm} km, 7 days`;
  $('tFault').textContent='≈'+distToLine(S.lat,S.lon,FAULTS['Hayward Fault']).toFixed(1)+' km';
  // list
- const top=ev.slice(0,60);
+ $('modeNear').textContent=`Within ${S.nearKm} km (${near.length})`;$('modeAll').textContent=`Whole region (${ev.length})`;
+ $('modeNear').classList.toggle('on',listMode==='near');$('modeAll').classList.toggle('on',listMode==='all');
+ const top=(listMode==='near'?near:ev).slice(0,80);
  $('list').innerHTML=top.length?top.map(e=>{const cls=now-e.time<H?'fresh':now-e.time<D?'today':'';
-  return `<li class="ev ${cls}" data-id="${esc(e.id)}"><div class="m">${fmtMag(e.mag)}</div><div><div class="p">${esc(e.place)}</div><div class="s">${e.km.toFixed(1)} km ${e.dir} · ${e.depth.toFixed(0)} km deep${e.status==='reviewed'?'':' · auto'}</div></div><div class="t" data-t="${e.time}">${esc(ago(e.time))}</div></li>`}).join('')
-  :`<li class="empty">${booted?'Nothing in range at this magnitude.':'Loading…'}</li>`;
+  return `<li class="ev ${cls}" data-id="${esc(e.id)}"><div class="m">${fmtMag(e.mag)}</div><div><div class="p">${esc(e.place)}</div><div class="s">${e.km.toFixed(1)} km ${e.dir} · ${e.depth.toFixed(0)} km deep${e.mmi>=2?' · '+feel(e.mmi)[1].toLowerCase()+' at home':''}${e.status==='reviewed'?'':' · auto'}</div></div><div class="t" data-t="${e.time}">${esc(ago(e.time))}</div></li>`}).join('')
+  :`<li class="empty">${booted?(listMode==='near'?`Nothing within ${S.nearKm} km in 30 days.`:'Nothing in range at this magnitude.'):'Loading…'}</li>`;
  drawStrip();status();
 }
+$('modeNear').onclick=()=>{listMode='near';render()};$('modeAll').onclick=()=>{listMode='all';render()};
 $('list').addEventListener('click',ev=>{const li=ev.target.closest('.ev');if(!li)return;const e=store.get(li.dataset.id),m=markers.get(li.dataset.id);if(!e)return;map.flyTo([e.lat,e.lon],11,{duration:1});if(m)setTimeout(()=>m.openPopup(),1050)});
 
 const strip=$('strip');
@@ -284,9 +308,9 @@ function drawStrip(){const W=strip.clientWidth,Hh=strip.clientHeight;if(!W)retur
  for(let m=1;m<=Math.floor(maxM);m++)s+=`<line x1="0" x2="${W}" y1="${y(m)}" y2="${y(m)}" stroke="#222a2f"/>${W>380?`<text x="${W-2}" y="${y(m)-3}" fill="#55626a" font-size="11" text-anchor="end">M${m}</text>`:''}`;
  for(let d=0;d<=7;d++){const xx=x(t0+d*D);s+=`<line x1="${xx}" x2="${xx}" y1="0" y2="${Hh-14}" stroke="#1a2125"/>`}
  s+=`<line x1="0" x2="${W}" y1="${y(S.alertMag)}" y2="${y(S.alertMag)}" stroke="#ff5a36" stroke-dasharray="3 4" opacity=".6"/>`;
- for(const e of ev){const c=ageColor(e.time),xx=x(e.time),yy=y(e.mag??0);s+=`<line x1="${xx}" x2="${xx}" y1="${Hh-14}" y2="${yy}" stroke="${c}" stroke-width="1.5"/><circle cx="${xx}" cy="${yy}" r="${2+(e.mag??0)*.6}" fill="${c}"/>`}
+ for(const e of [...ev].sort((a,b)=>b.km-a.km)){const nr=e.km<=S.nearKm,c=nr?ageColor(e.time):'#3a464d',xx=x(e.time),yy=y(e.mag??0);s+=`<line x1="${xx}" x2="${xx}" y1="${Hh-14}" y2="${yy}" stroke="${c}" stroke-width="${nr?2:1}"/><circle cx="${xx}" cy="${yy}" r="${nr?2.5+(e.mag??0)*.8:1.5}" fill="${c}"/>`}
  s+=`<text x="2" y="${Hh-2}" fill="#8a979e" font-size="11">7 days ago</text><text x="${W-2}" y="${Hh-2}" fill="#8a979e" font-size="11" text-anchor="end">now</text>`;
- strip.innerHTML=s;$('stripMax').textContent=`alert line M${S.alertMag}`;
+ strip.innerHTML=s;$('stripMax').textContent=`bright = within ${S.nearKm} km`;
 }
 const stripObs=new ResizeObserver(drawStrip);stripObs.observe(strip);
 
@@ -307,7 +331,7 @@ $('goBtn').onclick=()=>{try{audioCtx=new (window.AudioContext||window.webkitAudi
  wantWake=true;lockOn();$('gate').classList.add('hidden');setTimeout(()=>map.invalidateSize(),50);if(!hasHome)openSet()};
 
 // ---------- settings ----------
-function openSet(){$('sLat').value=S.lat;$('sLon').value=S.lon;$('sRad').value=S.radius;$('sMin').value=S.minMag;$('sAlert').value=S.alertMag;$('sSound').value=String(S.sound);$('sheet').classList.remove('hidden')}
+function openSet(){$('sLat').value=S.lat;$('sLon').value=S.lon;$('sRad').value=S.radius;$('sNear').value=S.nearKm;$('sMin').value=S.minMag;$('sAlert').value=S.alertMag;$('sSound').value=String(S.sound);$('sheet').classList.remove('hidden')}
 $('geoBtn').onclick=()=>{const b=$('geoBtn');if(!navigator.geolocation){b.textContent='Location not available';return}
  b.textContent='Finding location…';
  navigator.geolocation.getCurrentPosition(p=>{$('sLat').value=p.coords.latitude.toFixed(4);$('sLon').value=p.coords.longitude.toFixed(4);b.textContent='Got it. Tap Save'},
@@ -315,9 +339,9 @@ $('geoBtn').onclick=()=>{const b=$('geoBtn');if(!navigator.geolocation){b.textCo
 $('setBtn').onclick=openSet;$('cancelSet').onclick=()=>$('sheet').classList.add('hidden');
 $('setForm').addEventListener('submit',async ev=>{ev.preventDefault();
  const n=(id,d)=>{const v=parseFloat($(id).value);return isFinite(v)?v:d};
- S={lat:n('sLat',DEF.lat),lon:n('sLon',DEF.lon),radius:Math.min(500,Math.max(10,n('sRad',DEF.radius))),minMag:n('sMin',DEF.minMag),alertMag:n('sAlert',DEF.alertMag),sound:+$('sSound').value};
+ S={lat:n('sLat',DEF.lat),lon:n('sLon',DEF.lon),radius:Math.min(500,Math.max(10,n('sRad',DEF.radius))),nearKm:Math.min(200,Math.max(5,n('sNear',DEF.nearKm))),minMag:n('sMin',DEF.minMag),alertMag:n('sAlert',DEF.alertMag),sound:+$('sSound').value};
  try{localStorage.setItem('qw-settings',JSON.stringify(S));hasHome=true}catch(e){}
- $('sheet').classList.add('hidden');store.clear();drawHome();map.setView([S.lat,S.lon],9);booted=false;render();await boot();
+ $('sheet').classList.add('hidden');store.clear();drawHome();map.setView([S.lat,S.lon],10);booted=false;render();await boot();
 });
 
 drawHome();render();boot();
